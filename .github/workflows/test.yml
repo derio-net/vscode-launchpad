@@ -35,7 +35,8 @@ jobs:
 
   e2e-tests:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.58 cannot install chromium on
+    runs-on: ubuntu-24.04
     # E2E tests require a running server - run as optional check
     if: github.event_name == 'pull_request'
 

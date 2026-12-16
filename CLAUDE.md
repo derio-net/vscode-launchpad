@@ -99,9 +99,9 @@ This project uses the **OpenSpec** plugin for structured, spec-driven developmen
 
 ### OpenSpec, not super-fr, for specs and plans
 
-**Use OpenSpec (`/opsx:*`) for all specs, designs, and task plans in this repo.** Do not write new super-fr specs or plans (`fr-plan`, `fr-goal`, or the brainstorming → spec → plan flow under `docs/superpowers/`); the few already there are historical.
+**Use OpenSpec (`/opsx:*`) for all specs, designs, and task plans in this repo.** Do not write new super-fr specs or plans (`fr-plan`, `fr-goal`, or the brainstorming → spec → plan flow under `docs/fr/`); the few already there are historical.
 
-super-fr is still used for **where** work happens, not **what** gets specified: `fr isolation up --branch <b>` gives each change its own worktree (the repo is fr-enabled, so edits to the base clone are blocked), and `/fr-debugging` journals bug fixes under `docs/superpowers/journals/debug/`. A bug fix that changes specified behaviour still updates the relevant `openspec/specs/` capability.
+super-fr is still used for **where** work happens, not **what** gets specified: `fr isolation up --branch <b>` gives each change its own worktree (the repo is fr-enabled, so edits to the base clone are blocked), and `/fr-debugging` journals bug fixes under `docs/fr/journals/debug/`. A bug fix that changes specified behaviour still updates the relevant `openspec/specs/` capability.
 
 ### Workflow
 

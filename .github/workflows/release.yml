@@ -166,7 +166,7 @@ jobs:
           APP_PATH="$TARGET_DIR/bundle/macos/VS Code Launchpad.app"
           SIDECAR_PATH="$APP_PATH/Contents/MacOS/sidecar-vscode-dashboard"
 
-          # Fix sidecar signing for macOS 26+ (see docs/superpowers/debugging/2026-07-21-sidecar-macos-26-compat.md)
+          # Fix sidecar signing for macOS 26+ (see docs/fr/debugging/2026-07-21-sidecar-macos-26-compat.md)
           codesign --remove-signature "$SIDECAR_PATH"
           codesign -s - "$SIDECAR_PATH"
           echo "=== Sidecar after fix ==="
