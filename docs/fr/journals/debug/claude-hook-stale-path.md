@@ -1,4 +1,4 @@
-<!-- fr:journal-schema=5 -->
+<!-- fr:journal-schema=6 -->
 # Journal: claude-hook-stale-path
 
 <!-- fr:journal kind=repro scope=debug id=b5f75ba2f7ff created=2026-11-01T10:11:41+00:00 -->
