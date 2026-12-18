@@ -1,3 +1,4 @@
+<!-- fr:journal-schema=6 -->
 # Sidecar rejected by Gatekeeper on macOS 26
 
 ## Symptom
