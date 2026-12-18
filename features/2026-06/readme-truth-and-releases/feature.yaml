@@ -1,0 +1,11 @@
+fr_schema: 1
+base: d16d809581eddbc20bedd8754d4ef3058679dd57
+heads:
+- 343b9e66aee566bdaaef9c33488bdb2b5531a752
+formerly:
+  features:
+  - 2026-06-07-readme-truth-and-releases
+  spec: 2026-06-07-readme-truth-and-releases
+  plans:
+    readme-truth-and-releases: 2026-06-07-readme-truth-and-releases
+    readme-truth-and-releases-rework-1: 2026-06-07-readme-truth-and-releases-rework-1
