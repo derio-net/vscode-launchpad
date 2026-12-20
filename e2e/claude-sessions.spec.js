@@ -1,69 +1,66 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
 
-test.describe('Claude Session Monitor', () => {
-  // NOTE: API mocks must be installed BEFORE page.goto() — the app polls
-  // /api/claude-sessions immediately on load, and on a machine where hooks
-  // are genuinely configured the real response would win over a late mock.
+/** A hook-reported local Claude session, as /api/agent-sessions returns it. */
+const local = (session) => ({
+  id: `local:${session.sessionId}`,
+  agent: 'claude',
+  source: 'claude-hooks',
+  sourceHostId: 'local',
+  sourceHostLabel: 'Local',
+  herdrStatus: null,
+  entrypoint: 'cli',
+  startedAt: Date.now(),
+  ...session,
+});
 
-  test('Claude column is hidden when hooks not configured', async ({ page }) => {
-    // Mock API returning hookConfigured: false
-    await page.route('**/api/claude-sessions', route =>
-      route.fulfill({ status: 200, body: JSON.stringify({ hookConfigured: false, sessions: [] }), contentType: 'application/json' })
-    );
+// NOTE: API mocks must be installed BEFORE page.goto() — the app polls
+// /api/agent-sessions immediately on load, and on a machine where hooks
+// are genuinely configured the real response would win over a late mock.
+const mockAgentSessions = (page, hookConfigured, sessions, sources = []) =>
+  page.route('**/api/agent-sessions', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ hookConfigured, sessions, sources }),
+    }));
+
+test.describe('Claude Session Monitor', () => {
+  test('Agents column is hidden when hooks not configured and no sessions exist', async ({ page }) => {
+    await mockAgentSessions(page, false, []);
     await page.goto('/');
     await page.waitForSelector('.workspace-table', { timeout: 10000 });
     await page.waitForTimeout(6000);
-    await expect(page.locator('th:has-text("Claude")')).not.toBeVisible();
+    await expect(page.locator('th:has-text("Agents")')).not.toBeVisible();
     await expect(page.locator('.claude-summary')).not.toBeVisible();
   });
 
-  test('Claude column visible when hooks configured with sessions', async ({ page }) => {
-    await page.route('**/api/claude-sessions', route =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          hookConfigured: true,
-          sessions: [
-            { pid: 1, sessionId: 's1', cwd: '/fake', startedAt: Date.now(), entrypoint: 'cli', state: 'working' },
-            { pid: 2, sessionId: 's2', cwd: '/fake2', startedAt: Date.now(), entrypoint: 'cli', state: 'waiting' },
-            { pid: 3, sessionId: 's3', cwd: '/fake3', startedAt: Date.now(), entrypoint: 'cli', state: 'idle' },
-          ],
-        }),
-      })
-    );
+  test('Agents column visible when hooks configured with sessions', async ({ page }) => {
+    await mockAgentSessions(page, true, [
+      local({ pid: 1, sessionId: 's1', cwd: '/fake', state: 'working' }),
+      local({ pid: 2, sessionId: 's2', cwd: '/fake2', state: 'waiting' }),
+      local({ pid: 3, sessionId: 's3', cwd: '/fake3', state: 'idle' }),
+    ]);
     await page.goto('/');
     await page.waitForSelector('.workspace-table', { timeout: 10000 });
-    await page.waitForTimeout(6000);
 
-    // Summary should show
     const summary = page.locator('.claude-summary');
-    await expect(summary).toBeVisible();
+    await expect(summary).toBeVisible({ timeout: 10000 });
     await expect(summary).toContainText('3 sessions');
     await expect(summary).toContainText('working');
     await expect(summary).toContainText('waiting');
+    await expect(page.locator('th:has-text("Agents")')).toBeVisible();
   });
 
   test('Zombie section appears with kill button', async ({ page }) => {
-    await page.route('**/api/claude-sessions', route =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          hookConfigured: true,
-          sessions: [
-            { pid: 999, sessionId: 'z1', cwd: '/old/project', startedAt: Date.now() - 3600000, entrypoint: 'cli', state: 'zombie' },
-          ],
-        }),
-      })
-    );
+    await mockAgentSessions(page, true, [
+      local({ pid: 999, sessionId: 'z1', cwd: '/old/project', startedAt: Date.now() - 3600000, state: 'zombie' }),
+    ]);
     await page.goto('/');
     await page.waitForSelector('.workspace-table', { timeout: 10000 });
-    await page.waitForTimeout(6000);
 
     const zombieSection = page.locator('.claude-summary-zombies');
-    await expect(zombieSection).toBeVisible();
+    await expect(zombieSection).toBeVisible({ timeout: 10000 });
     await expect(zombieSection).toContainText('1 zombie');
     await expect(zombieSection.locator('.claude-zombie-kill')).toBeVisible();
   });
@@ -71,18 +68,10 @@ test.describe('Claude Session Monitor', () => {
   test('sessions in folders VS Code does not list appear under Other sessions', async ({ page }) => {
     await page.route('**/api/claude-hooks', route =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'installed', events: {}, legacy: false, scriptPath: '/x' }) }));
-    await page.route('**/api/claude-sessions', route =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          hookConfigured: true,
-          sessions: [
-            { pid: 11, sessionId: 'u1', cwd: '/Users/nobody/unlisted-folder', startedAt: Date.now(), entrypoint: 'cli', state: 'working' },
-            { pid: 12, sessionId: 'u2', cwd: '/Users/nobody/unlisted-folder', startedAt: Date.now(), entrypoint: 'cli', state: 'idle' },
-          ],
-        }),
-      }));
+    await mockAgentSessions(page, true, [
+      local({ pid: 11, sessionId: 'u1', cwd: '/Users/nobody/unlisted-folder', state: 'working' }),
+      local({ pid: 12, sessionId: 'u2', cwd: '/Users/nobody/unlisted-folder', state: 'idle' }),
+    ]);
     await page.goto('/');
     await page.waitForSelector('.workspace-table', { timeout: 10000 });
 
@@ -97,5 +86,31 @@ test.describe('Claude Session Monitor', () => {
     await expect(page.locator('.no-results')).toContainText("No workspace rows have working sessions");
     await expect(page.locator('.no-results')).toContainText('see Other sessions above');
   });
-});
 
+  test('a remote OpenCode session shows with its host and no controls while hooks are off', async ({ page }) => {
+    await mockAgentSessions(page, false, [{
+      id: 'remote-opencode',
+      sessionId: 'remote-opencode',
+      agent: 'opencode',
+      source: 'herdr-core',
+      sourceHostId: 'hc:build',
+      sourceHostLabel: 'build',
+      sourceHostTarget: 'build',
+      cwd: '/home/dev/remote-project',
+      state: 'waiting',
+      herdrStatus: 'blocked',
+      pid: null,
+    }], [{ provider: 'herdr-core', id: 'hc:build', label: 'build', kind: 'remote', target: 'build', available: true, errorCode: null }]);
+    await page.goto('/');
+    await page.waitForSelector('.workspace-table', { timeout: 10000 });
+
+    await expect(page.locator('th:has-text("Agents")')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.claude-summary')).toContainText('OpenCode');
+    const other = page.getByRole('region', { name: /other sessions/i });
+    await expect(other).toContainText('remote-project');
+    await expect(other).toContainText('build');
+    await expect(other).toContainText('1 waiting');
+    await expect(other.getByRole('button', { name: /in VS Code/ })).toHaveCount(0);
+    await expect(page.locator('.claude-zombie-kill')).toHaveCount(0);
+  });
+});

@@ -27,27 +27,27 @@ async function mockHooks(page, initialStatus, extra = {}) {
     state.status = 'installed';
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hookStatus('installed')) });
   });
-  await page.route('**/api/claude-sessions', route =>
+  await page.route('**/api/agent-sessions', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ hookConfigured: state.status === 'installed', sessions: [] }),
+      body: JSON.stringify({ hookConfigured: state.status === 'installed', sessions: [], sources: [] }),
     }));
   return state;
 }
 
 test.describe('Claude Code status control', () => {
-  test('Enable installs the hooks and reveals the Claude column without a reload', async ({ page }) => {
+  test('Enable installs the hooks and reveals the Agents column without a reload', async ({ page }) => {
     const state = await mockHooks(page, 'not-installed');
     await page.goto('/');
     await page.waitForSelector('.workspace-table', { timeout: 10000 });
 
-    await expect(page.locator('th:has-text("Claude")')).not.toBeVisible();
+    await expect(page.locator('th:has-text("Agents")')).not.toBeVisible();
     await expect(page.locator('.claude-hook-banner')).not.toBeVisible();
 
     await page.getByRole('button', { name: 'Enable Claude Code status' }).click();
 
-    await expect(page.locator('th:has-text("Claude")')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('th:has-text("Agents")')).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('button', { name: 'Disable Claude Code status' })).toBeVisible();
     expect(state.installCalls).toBe(1);
   });
@@ -65,6 +65,6 @@ test.describe('Claude Code status control', () => {
 
     await banner.getByRole('button', { name: 'Repair' }).click();
     await expect(banner).not.toBeVisible();
-    await expect(page.locator('th:has-text("Claude")')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('th:has-text("Agents")')).toBeVisible({ timeout: 10000 });
   });
 });
