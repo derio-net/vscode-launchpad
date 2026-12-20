@@ -70,7 +70,8 @@ The Express server is bundled as a standalone binary (via `pkg`) and launched by
 - `GET /api/workspaces` — list workspaces
 - `POST /api/validate-path` / `POST /api/validate-paths` — check paths exist
 - `POST /api/workspaces/delete` — delete workspace storage dirs
-- `GET /api/claude-sessions` / `POST /api/claude-sessions/kill` — Claude Code sessions (gated on hooks being installed) and killing zombies
+- `GET /api/agent-sessions` — Claude Code and OpenCode sessions from local hooks, Herdr (`herdr`) and Herdr Core (`hc`), local and remote, with per-source availability (`server/agentSessionService.js`)
+- `GET /api/claude-sessions` / `POST /api/claude-sessions/kill` — Claude Code sessions only, and killing local zombies (remote sessions expose no PID)
 - `GET /api/claude-hooks` / `POST /api/claude-hooks/install` / `POST /api/claude-hooks/remove` — Claude Code hook status, install/repair, remove (`server/claudeHookInstaller.js`; POSTs require a loopback Host, an allowlisted Origin, and a JSON body)
 
 ### Tauri Commands (Rust)
@@ -85,6 +86,8 @@ Sidecar path resolution differs between dev (relative to project root) and prod 
 - `WORKSPACES_MOUNT_POINT` — override VS Code workspace storage path
 - `LOG_LEVEL` — debug/info/warn/error
 - `HOST` — bind address (127.0.0.1 default; 0.0.0.0 in Docker)
+- `HERDR_CLI_PATH` / `HERDR_CORE_CLI_PATH` — `herdr` / `hc` executables (default: from `PATH`)
+- `HERDR_SCAN_INTERVAL` / `HERDR_SOURCE_TIMEOUT` — per-provider poll interval and per-request timeout in ms (default 10000 each)
 
 ## Test Mocking
 Frontend tests mock all `@tauri-apps/*` modules via mappings in `package.json` → `src/__mocks__/`. Server tests mock `workspaceScanner` to avoid filesystem dependency.

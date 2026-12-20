@@ -16,19 +16,24 @@ function formatAge(startedAt) {
 
 const OTHER_SESSIONS_LIMIT = 5;
 
-const countLabel = (counts) => ['waiting', 'working', 'idle']
+const countLabel = (counts) => ['waiting', 'error', 'working', 'idle', 'done', 'unknown']
   .filter(state => counts[state] > 0)
   .map(state => `${counts[state]} ${state}`)
   .join(' · ');
 
-function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], claudeFilter, onFilterChange, onOpenFolder }) {
+const AGENT_LABELS = { claude: 'Claude Code', opencode: 'OpenCode' };
+
+function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], sources = [], claudeFilter, onFilterChange, onOpenFolder }) {
   const [killingPids, setKillingPids] = useState(new Set());
   const [showAllOther, setShowAllOther] = useState(false);
 
   const hasLiveSessions = summary && summary.total > 0;
   const hasZombies = zombies.length > 0;
+  // A provider that is not installed, or whose local server is stopped, is simply not in use.
+  const unavailableSources = sources.filter(source => !source.available && source.errorCode !== 'ENOENT'
+    && !(source.kind === 'local' && source.errorCode === 'SERVER_STOPPED'));
 
-  if (!hasLiveSessions && !hasZombies) return null;
+  if (!hasLiveSessions && !hasZombies && unavailableSources.length === 0) return null;
 
   const handleKill = async (pids) => {
     const count = pids.length;
@@ -60,13 +65,17 @@ function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], claudeFil
         <div className="claude-summary-live">
           <div className="claude-summary-icon">⚡</div>
           <div className="claude-summary-text">
-            <span className="claude-summary-label">Claude:</span>
-            <span className="claude-summary-count">{summary.total} session{summary.total !== 1 ? 's' : ''}</span>
+            <span className="claude-summary-label">Agent sessions:</span>
+            {Object.entries(summary.byAgent || { claude: { total: summary.total } }).map(([agent, counts]) => (
+              <span className="agent-summary-count" key={agent}>
+                <strong>{AGENT_LABELS[agent] || agent}</strong> {counts.total} session{counts.total !== 1 ? 's' : ''}
+              </span>
+            ))}
             {summary.working > 0 && (
               <button
                 className={`claude-summary-btn claude-summary-working ${claudeFilter === 'working' ? 'claude-summary-btn-active' : ''}`}
                 onClick={() => onFilterChange(claudeFilter === 'working' ? null : 'working')}
-                title={claudeFilter === 'working' ? 'Clear filter' : 'Show only workspaces with working sessions'}
+                title={claudeFilter === 'working' ? 'Clear filter' : 'Show only workspaces with working agents'}
               >
                 <span className="claude-dot claude-dot-working" />
                 {summary.working} working
@@ -76,7 +85,7 @@ function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], claudeFil
               <button
                 className={`claude-summary-btn claude-summary-waiting ${claudeFilter === 'waiting' ? 'claude-summary-btn-active' : ''}`}
                 onClick={() => onFilterChange(claudeFilter === 'waiting' ? null : 'waiting')}
-                title={claudeFilter === 'waiting' ? 'Clear filter' : 'Show only workspaces with waiting sessions'}
+                title={claudeFilter === 'waiting' ? 'Clear filter' : 'Show only workspaces with waiting agents'}
               >
                 <span className="claude-dot claude-dot-waiting" />
                 {summary.waiting} waiting
@@ -88,7 +97,18 @@ function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], claudeFil
                 {summary.idle} idle
               </span>
             )}
+            {summary.error > 0 && <span className="agent-summary-error">{summary.error} error{summary.error === 1 ? '' : 's'}</span>}
+            {summary.done > 0 && <span className="agent-summary-neutral">{summary.done} done</span>}
+            {summary.unknown > 0 && <span className="agent-summary-neutral">{summary.unknown} unknown</span>}
           </div>
+        </div>
+      )}
+
+      {unavailableSources.length > 0 && (
+        <div className="herdr-source-warning" role="status">
+          Session data incomplete for {unavailableSources.map(source =>
+            `${source.provider === 'herdr-core' ? 'Herdr Core' : 'Herdr'}: ${source.label}`
+          ).join(', ')}.
         </div>
       )}
 
@@ -100,26 +120,29 @@ function ClaudeSessionSummary({ summary, zombies = [], unmatched = [], claudeFil
             </span>
             <span
               className="claude-other-hint"
-              title="Claude sessions whose folder has no row in the table. Open the folder in VS Code once and it gets its own row."
+              title="Agent sessions whose host and folder have no matching row in the table."
             >
               not in VS Code's workspace list
             </span>
           </div>
           <ul className="claude-other-list">
             {visibleOther.map(group => (
-              <li key={group.cwd} className="claude-other-item">
+              <li key={group.key || `${group.hostId || 'local'}:${group.cwd}`} className="claude-other-item">
                 <span className={`claude-dot claude-dot-${group.state}`} aria-hidden="true" />
                 <span className="claude-other-name" title={group.cwd}>{group.name}</span>
+                <small className="claude-other-host">{group.hostLabel || 'Local'}</small>
                 <span className="claude-other-counts">{countLabel(group.counts)}</span>
-                <button
-                  type="button"
-                  className="claude-other-open"
-                  onClick={() => handleOpenFolder(group.cwd)}
-                  aria-label={`Open ${group.name} in VS Code`}
-                  title={`Open ${group.cwd} in VS Code`}
-                >
-                  Open in VS Code
-                </button>
+                {(!group.hostId || group.hostId === 'local') && (
+                  <button
+                    type="button"
+                    className="claude-other-open"
+                    onClick={() => handleOpenFolder(group.cwd)}
+                    aria-label={`Open ${group.name} in VS Code`}
+                    title={`Open ${group.cwd} in VS Code`}
+                  >
+                    Open in VS Code
+                  </button>
+                )}
               </li>
             ))}
           </ul>

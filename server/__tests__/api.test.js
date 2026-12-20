@@ -21,8 +21,14 @@ jest.mock('../claudeSessionScanner', () => ({
   killSessions: jest.fn().mockResolvedValue({ killed: [], failed: [] }),
 }));
 
+jest.mock('../agentSessionService', () => ({
+  getAgentSessions: jest.fn().mockReturnValue({ hookConfigured: false, sessions: [], sources: [] }),
+  getClaudeSessions: jest.fn().mockReturnValue({ hookConfigured: false, sessions: [] }),
+}));
+
 const workspaceScanner = require('../workspaceScanner');
 const claudeSessionScanner = require('../claudeSessionScanner');
+const agentSessionService = require('../agentSessionService');
 
 // Create a test app (same setup as server/index.js but without listen())
 function createTestApp() {
@@ -108,11 +114,19 @@ function createTestApp() {
     }
   });
 
-  // Claude sessions
+  // Agent sessions
+  app.get('/api/agent-sessions', (req, res) => {
+    try {
+      res.json(agentSessionService.getAgentSessions());
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to fetch agent sessions' });
+    }
+  });
+
+  // Claude sessions (legacy response shape)
   app.get('/api/claude-sessions', (req, res) => {
     try {
-      const data = claudeSessionScanner.getSessions();
-      res.json(data);
+      res.json(agentSessionService.getClaudeSessions());
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch Claude sessions' });
     }
@@ -372,7 +386,7 @@ describe('Spec: POST /api/workspaces/delete', () => {
 
 describe('Spec: GET /api/claude-sessions', () => {
   it('returns hookConfigured and sessions', async () => {
-    claudeSessionScanner.getSessions.mockReturnValue({ hookConfigured: false, sessions: [] });
+    agentSessionService.getClaudeSessions.mockReturnValue({ hookConfigured: false, sessions: [] });
 
     const response = await request(app).get('/api/claude-sessions');
 
@@ -382,7 +396,7 @@ describe('Spec: GET /api/claude-sessions', () => {
   });
 
   it('returns sessions when hooks configured', async () => {
-    claudeSessionScanner.getSessions.mockReturnValue({
+    agentSessionService.getClaudeSessions.mockReturnValue({
       hookConfigured: true,
       sessions: [{
         pid: 12345, sessionId: 'test-id', cwd: '/project',
@@ -399,9 +413,34 @@ describe('Spec: GET /api/claude-sessions', () => {
   });
 
   it('returns 500 when scanner throws', async () => {
-    claudeSessionScanner.getSessions.mockImplementation(() => { throw new Error('fail'); });
+    agentSessionService.getClaudeSessions.mockImplementation(() => { throw new Error('fail'); });
 
     const response = await request(app).get('/api/claude-sessions');
+    expect(response.status).toBe(500);
+  });
+});
+
+describe('GET /api/agent-sessions', () => {
+  it('returns mixed agent sessions and source availability metadata', async () => {
+    agentSessionService.getAgentSessions.mockReturnValue({
+      hookConfigured: false,
+      sessions: [{ id: 'remote-opencode', agent: 'opencode', sourceHostId: 'host-1', state: 'working' }],
+      sources: [{ id: 'host-1', label: 'Build host', available: true }],
+    });
+
+    const response = await request(app).get('/api/agent-sessions');
+
+    expect(response.status).toBe(200);
+    expect(response.body.hookConfigured).toBe(false);
+    expect(response.body.sessions[0].agent).toBe('opencode');
+    expect(response.body.sources[0].available).toBe(true);
+  });
+
+  it('returns 500 when the agent session service throws', async () => {
+    agentSessionService.getAgentSessions.mockImplementation(() => { throw new Error('fail'); });
+
+    const response = await request(app).get('/api/agent-sessions');
+
     expect(response.status).toBe(500);
   });
 });

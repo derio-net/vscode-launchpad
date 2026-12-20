@@ -1,4 +1,11 @@
-import { matchSessionToWorkspace, buildSessionWorkspaceMap, getAggregateState, groupUnmatchedSessions, claudeFilterEmptyMessage } from '../useClaudeSessions';
+import {
+  matchSessionToWorkspace,
+  buildSessionWorkspaceMap,
+  getWorkspaceSessionKey,
+  getAggregateState,
+  groupUnmatchedSessions,
+  claudeFilterEmptyMessage,
+} from '../useClaudeSessions';
 
 describe('matchSessionToWorkspace', () => {
   it('matches exact paths', () => {
@@ -50,8 +57,8 @@ describe('buildSessionWorkspaceMap', () => {
     ];
 
     const map = buildSessionWorkspaceMap(sessions, mockWorkspaces);
-    expect(map.get('/Users/dev/project-a')).toHaveLength(1);
-    expect(map.get('/Users/dev/project-b')).toHaveLength(1);
+    expect(map.get(getWorkspaceSessionKey(mockWorkspaces[0]))).toHaveLength(1);
+    expect(map.get(getWorkspaceSessionKey(mockWorkspaces[1]))).toHaveLength(1);
   });
 
   it('groups multiple sessions in same workspace', () => {
@@ -61,7 +68,7 @@ describe('buildSessionWorkspaceMap', () => {
     ];
 
     const map = buildSessionWorkspaceMap(sessions, mockWorkspaces);
-    expect(map.get('/Users/dev/project-a')).toHaveLength(2);
+    expect(map.get(getWorkspaceSessionKey(mockWorkspaces[0]))).toHaveLength(2);
   });
 
   it('matches sessions to file:// workspace paths', () => {
@@ -70,8 +77,8 @@ describe('buildSessionWorkspaceMap', () => {
     ];
 
     const map = buildSessionWorkspaceMap(sessions, mockWorkspaces);
-    // Key is the normalized path (file:// stripped)
-    expect(map.get('/Users/dev/project-a')).toHaveLength(1);
+    // The map key includes both source host and normalized workspace path.
+    expect(map.get(getWorkspaceSessionKey(mockWorkspaces[0]))).toHaveLength(1);
   });
 
   it('ignores sessions with no matching workspace', () => {
@@ -86,6 +93,79 @@ describe('buildSessionWorkspaceMap', () => {
   it('handles empty inputs', () => {
     expect(buildSessionWorkspaceMap([], mockWorkspaces).size).toBe(0);
     expect(buildSessionWorkspaceMap([], []).size).toBe(0);
+  });
+
+  it('matches remote sessions by the saved Herdr target and keeps identical local/remote paths separate', () => {
+    const sources = [{ id: 'machine-1', label: 'Build host', kind: 'remote', target: 'ssh://dev@build.example:2222' }];
+    const workspaces = [
+      { id: 'local', type: 'local', path: 'file:///home/dev/project' },
+      { id: 'remote', type: 'ssh-remote', path: 'vscode-remote://ssh-remote%2Bdev%40build.example%3A2222/home/dev/project' },
+    ];
+    const sessions = [
+      { id: 'local-session', sessionId: 'local-session', sourceHostId: 'local', cwd: '/home/dev/project', state: 'working' },
+      { id: 'remote-session', sessionId: 'remote-session', sourceHostId: 'machine-1', cwd: '/home/dev/project', state: 'waiting' },
+    ];
+
+    const map = buildSessionWorkspaceMap(sessions, workspaces, sources);
+
+    expect(map.get(getWorkspaceSessionKey(workspaces[0], sources)).map(s => s.id)).toEqual(['local-session']);
+    expect(map.get(getWorkspaceSessionKey(workspaces[1], sources)).map(s => s.id)).toEqual(['remote-session']);
+    expect(getWorkspaceSessionKey(workspaces[0], sources)).not.toBe(getWorkspaceSessionKey(workspaces[1], sources));
+  });
+
+  it('does not associate a same-path session with a workspace on another host', () => {
+    const source = [{ id: 'machine-1', label: 'Build host', kind: 'remote', target: 'build' }];
+    const workspace = { id: 'remote', type: 'ssh-remote', path: 'vscode-remote://ssh-remote+build/home/dev/project' };
+    const session = { id: 'other-host', sessionId: 'other-host', sourceHostId: 'machine-2', cwd: '/home/dev/project', state: 'working' };
+
+    expect(buildSessionWorkspaceMap([session], [workspace], source).size).toBe(0);
+  });
+
+  it('leaves remote sessions unmatched when the workspace host cannot be resolved', () => {
+    const sources = [{ id: 'machine-1', label: 'Build host', kind: 'remote', target: 'build' }];
+    const workspace = { id: 'remote', type: 'ssh-remote', path: 'vscode-remote://ssh-remote+other/home/dev/project' };
+    const session = { id: 'machine-1-session', sessionId: 's1', sourceHostId: 'machine-1', sourceHostLabel: 'Build host', cwd: '/home/dev/project', state: 'working' };
+
+    const map = buildSessionWorkspaceMap([session], [workspace], sources);
+    expect(map.size).toBe(0);
+    expect(groupUnmatchedSessions([session], map)[0]).toMatchObject({
+      hostId: 'machine-1', hostLabel: 'Build host', cwd: '/home/dev/project',
+    });
+  });
+
+  it('lists an unmatched folder once when both providers report it on the same SSH target', () => {
+    const session = (id, sourceHostId, sourceHostTarget) => ({
+      id, sourceHostId, sourceHostTarget, sourceHostLabel: 'build', cwd: '/tmp/scratch', state: 'idle', agent: 'opencode',
+    });
+    const groups = groupUnmatchedSessions([
+      session('a', 'm1', 'dev@build'), session('b', 'hc:build', 'dev@build'), session('c', 'hc:admin', 'admin@build'),
+    ], new Map());
+    expect(groups.map(group => group.sessions.map(s => s.id))).toEqual([['a', 'b'], ['c']]);
+  });
+
+  it('matches both providers on a shared SSH target but not two accounts on the same host', () => {
+    const workspace = { type: 'ssh-remote', path: 'vscode-remote://ssh-remote+build/srv/project' };
+    const sources = [
+      { id: 'm1', kind: 'remote', target: 'dev@build' },
+      { id: 'hc:lab', provider: 'herdr-core', kind: 'remote', target: 'dev@build' },
+    ];
+    const sessions = sources.map(({ id }) => ({ id, sourceHostId: id, cwd: '/srv/project', state: 'error' }));
+    const rows = buildSessionWorkspaceMap(sessions, [workspace], sources);
+    expect(rows.get(getWorkspaceSessionKey(workspace, sources))).toEqual(sessions);
+    sources[1].target = 'admin@build';
+    const ambiguous = buildSessionWorkspaceMap(sessions, [workspace], sources);
+    expect(ambiguous.size).toBe(0);
+    expect(groupUnmatchedSessions(sessions, ambiguous).map(group => group.counts.error)).toEqual([1, 1]);
+  });
+
+  it('does not resolve a workspace host when multiple saved profiles share the target', () => {
+    const sources = [
+      { id: 'machine-1', kind: 'remote', target: 'build' },
+      { id: 'machine-2', kind: 'remote', target: 'build' },
+    ];
+    const workspace = { id: 'remote', type: 'ssh-remote', path: 'vscode-remote://ssh-remote+build/home/dev/project' };
+
+    expect(getWorkspaceSessionKey(workspace, sources)).toBeNull();
   });
 });
 
@@ -182,6 +262,23 @@ describe('groupUnmatchedSessions: colliding folder names', () => {
   it('keeps the short name when nothing collides', () => {
     const [group] = groupUnmatchedSessions([s('a', '/Users/dev/tools')], new Map());
     expect(group.name).toBe('tools');
+  });
+});
+
+describe('groupUnmatchedSessions: host identity', () => {
+  it('keeps the same folder path from different hosts in separate groups', () => {
+    const sessions = [
+      { id: 'local', sessionId: 'l', sourceHostId: 'local', sourceHostLabel: 'Local', cwd: '/work/project', state: 'idle' },
+      { id: 'remote', sessionId: 'r', sourceHostId: 'remote-1', sourceHostLabel: 'Build host', cwd: '/work/project', state: 'working' },
+    ];
+
+    const groups = groupUnmatchedSessions(sessions, new Map());
+
+    expect(groups).toHaveLength(2);
+    expect(groups.map(group => [group.hostId, group.hostLabel, group.cwd])).toEqual([
+      ['remote-1', 'Build host', '/work/project'],
+      ['local', 'Local', '/work/project'],
+    ]);
   });
 });
 

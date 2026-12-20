@@ -103,7 +103,7 @@ Returns all discovered workspaces:
 ]
 ```
 
-Additional endpoints: `GET /health`, `POST /api/validate-path`, `POST /api/validate-paths`, `POST /api/workspaces/delete`.
+Additional endpoints: `GET /health`, `GET /api/agent-sessions`, `GET /api/claude-sessions`, `POST /api/validate-path`, `POST /api/validate-paths`, `POST /api/workspaces/delete`.
 
 ## Configuration
 
@@ -114,12 +114,25 @@ Additional endpoints: `GET /health`, `POST /api/validate-path`, `POST /api/valid
 | `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
 | `WORKSPACES_MOUNT_POINT` | *(auto-detected)* | Override VS Code workspace storage path |
 | `LOG_LEVEL` | `info` | Logging level (debug/info/warn/error) |
+| `HERDR_CLI_PATH` | `herdr` from `PATH` | Path to the original Herdr CLI |
+| `HERDR_CORE_CLI_PATH` | `hc` from `PATH` | Path to the Herdr Core CLI |
+| `HERDR_SCAN_INTERVAL` | `10000` | Scan interval for each provider in milliseconds |
+| `HERDR_SOURCE_TIMEOUT` | `10000` | Timeout for each CLI request in milliseconds |
 
-## Claude Code Integration
+## Agent Session Integration
 
-LaunchPad can show live Claude Code session status per workspace — which sessions are working, waiting for approval, idle, or orphaned (zombie). It works through three small Claude Code hooks that LaunchPad installs for you.
+LaunchPad shows Claude Code and OpenCode activity by workspace and host. It checks **Herdr (`herdr`) and Herdr Core (`hc`) independently**. You can use either, both, or neither. Local Claude hooks still work without either CLI, and neither CLI requires those hooks.
 
-**Until the hooks are enabled, the Claude column and summary do not appear.**
+### Herdr sources
+
+- **Herdr:** LaunchPad reads the local snapshot and snapshots from enabled saved machine profiles. Remote servers must be running and compatible with the local CLI.
+- **Herdr Core:** LaunchPad checks `hc server status --json` before listing live terminals. It uses `hc ls --json`, `hc machine ls --json` and `hc get` to identify supported agents, connected machines and foreground folders. An agent that reports no status is shown as **Unknown** while it is still the terminal's foreground program. A local Claude Code terminal whose foreground process is the one the hooks report is shown once; if Claude runs under a wrapper process, the two may still appear separately.
+- Configure and authenticate machines separately. LaunchPad does not install, enable, reconnect or reconfigure either service. An unavailable source does not hide sessions from the other sources. A CLI that isn't installed, or whose local server is stopped, is treated as not in use and raises no warning.
+- One profile per provider can share an SSH target. Core `--via` commands are not treated as SSH targets. Sessions without an unambiguous workspace match appear under **Other sessions**, grouped by host and folder.
+
+### Claude Code hook setup
+
+The hooks enable local filesystem-based Claude session detection and its waiting-state updates. Herdr-reported Claude Code sessions remain visible even when the hooks are not configured.
 
 ### Setup
 
@@ -150,19 +163,22 @@ Both use the same installer (`server/claudeHookInstaller.js`, Node only). What i
 
 | State | Indicator | Meaning |
 |-------|-----------|---------|
-| **Working** | Green (pulsing) | Claude is actively streaming/computing |
-| **Waiting** | Amber (pulsing) | Claude needs tool approval from you |
-| **Idle** | Grey | Claude is at the prompt, nothing pending |
-| **Zombie** | Red (in summary) | Terminal disconnected, session orphaned — can be killed from the UI |
+| **Working** | Green (pulsing) | The agent is actively working |
+| **Waiting** | Amber (pulsing) | The agent is blocked on input or approval (`blocked` in Herdr) |
+| **Idle** | Grey | The agent is at a prompt with no work pending |
+| **Done / Unknown** | Neutral | Herdr reports a completed session or cannot classify its state |
+| **Error** | Red | The agent reports an error; inspect it in its terminal |
+| **Zombie** | Red (in summary) | A local Claude terminal disconnected; remote sessions cannot be killed from LaunchPad |
 
 ### Sessions outside your workspaces
 
-A session appears on a workspace row when its folder is that workspace or sits inside it. Sessions started in folders VS Code doesn't list as workspaces (say, a repo you only ever use from the terminal) are shown in the summary panel under **Other sessions**, grouped by folder. Click **Open in VS Code** on one: VS Code opens the folder and adds it to its workspace list, and after the next refresh it has its own row with the session indicators.
+A session appears on a workspace row when its host matches that workspace and its folder is that workspace or sits inside it. Sessions started in folders VS Code doesn't list as workspaces (say, a repo you only ever use from the terminal) are shown in the summary panel under **Other sessions**, grouped by host and folder. Click **Open in VS Code** on one: VS Code opens the folder and adds it to its workspace list, and after the next refresh it has its own row with the session indicators.
 
 ### Troubleshooting
 
-- **"Claude integration not showing"** — Run `./scripts/install-claude-hooks.sh --check` (or look for the Enable/Repair button) to see the hook status and why. Claude sessions started before enabling must be restarted.
-- **"Sessions show wrong state"** — State updates happen on Claude Code events. If you just configured hooks, restart your Claude sessions.
+- **"Local Claude sessions are missing"** — Run `./scripts/install-claude-hooks.sh --check` (or use the Enable/Repair button) to inspect local hook status. Claude sessions started before enabling must be restarted.
+- **"Herdr sessions are missing"** — Check that the corresponding server is running and its CLI is on LaunchPad's `PATH`. Desktop launches may need absolute paths in `HERDR_CLI_PATH` for `herdr` and `HERDR_CORE_CLI_PATH` for `hc`. Check enabled profiles in Herdr or connected machines in `hc machine ls`. For Core, check that `hc ls --json` identifies the agent and that `hc get <address> --json` still shows it as the foreground program (`foreground.name`).
+- **"Sessions show wrong state"** — Local hook state updates happen on Claude Code events. If you just configured hooks, restart your Claude sessions; Herdr states update on the next Herdr scan.
 - **"Zombie sessions won't die"** — Use the Kill button in the summary panel, or manually: `kill <PID>`.
 
 ## Documentation

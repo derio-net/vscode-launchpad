@@ -165,6 +165,14 @@ export async function getClaudeSessions() {
 }
 
 /**
+ * Get normalized Claude Code and OpenCode sessions from all available sources.
+ * @returns {Promise<{hookConfigured: boolean, sessions: Array, sources: Array}>}
+ */
+export async function getAgentSessions() {
+  return apiRequest('/api/agent-sessions');
+}
+
+/**
  * Kill zombie Claude sessions
  * @param {Array<number>} pids - PIDs to kill
  * @returns {Promise<{killed: Array, failed: Array}>}

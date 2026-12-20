@@ -2,13 +2,15 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import './WorkspaceTable.css';
 import { extractConnectionInfo, extractWorkspacePath, toVSCodeUri, openVSCodeUri } from '../utils/workspaceUtils';
 import { loadTableLayout, saveTableLayout, clearTableLayout } from '../utils/tableLayout';
+import { getWorkspaceSessionKey } from '../hooks/useClaudeSessions';
 
 const COLUMNS = [
   { key: 'select', label: '', structural: true },
   { key: 'name', label: 'Name', required: true },
   { key: 'lastAccessed', label: 'Last Accessed' },
   { key: 'type', label: 'Type' },
-  { key: 'claude', label: 'Claude' },
+  // Keep the `claude` key so existing saved table layouts migrate in place.
+  { key: 'claude', label: 'Agents' },
   { key: 'connection', label: 'Connection', expandable: true },
   { key: 'workspacePath', label: 'Path', expandable: true },
   { key: 'path', label: 'Full Path', expandable: true, defaultHidden: true }
@@ -19,9 +21,10 @@ const DEFAULT_ORDER = COLUMNS.map(c => c.key);
 const MIN_COLUMN_WIDTH = 100; // matches th min-width in CSS
 const DRAG_THRESHOLD = 5; // px of movement that turns a click (sort) into a drag (reorder)
 
-// Default visibility map; the Claude column is gated on hook configuration
-const defaultVisibleColumns = (claudeVisible) => COLUMNS.reduce((acc, c) => {
-  acc[c.key] = c.key === 'claude' ? claudeVisible : !c.defaultHidden;
+// Default visibility map; the Agents column appears for configured local hooks
+// or whenever an agent session source has returned sessions.
+const defaultVisibleColumns = (agentsVisible) => COLUMNS.reduce((acc, c) => {
+  acc[c.key] = c.key === 'claude' ? agentsVisible : !c.defaultHidden;
   return acc;
 }, {});
 
@@ -34,7 +37,9 @@ function WorkspaceTable({
   onSelectWorkspace,
   onSelectAll,
   sessionMap = new Map(),
+  sources = [],
   hookConfigured = false,
+  agentSessionsAvailable = false,
   emptyMessage = null
 }) {
   // Persisted layout, loaded once on mount (design D7)
@@ -43,17 +48,17 @@ function WorkspaceTable({
     storedLayoutRef.current = loadTableLayout(COLUMNS); // null when nothing stored
   }
   const storedLayout = storedLayoutRef.current;
+  const agentsVisible = hookConfigured || agentSessionsAvailable;
 
   const [columnWidths, setColumnWidths] = useState(() => storedLayout?.widths || {});
   const [columnOrder, setColumnOrder] = useState(() => storedLayout?.order || DEFAULT_ORDER);
   const [visibleColumns, setVisibleColumns] = useState(() => ({
-    ...defaultVisibleColumns(hookConfigured),
+    ...defaultVisibleColumns(agentsVisible),
     ...(storedLayout?.visible || {})
   }));
-  // Whether the user has ever explicitly toggled the Claude column. While
-  // untouched, the auto-show-on-hook-configuration behavior stays in effect
-  // and Claude's visibility is NOT persisted.
-  const claudeTouchedRef = useRef(
+  // Preserve the old `claude` preference key; while untouched, auto-show remains
+  // eligible when either local hooks or agent sessions are available.
+  const agentsTouchedRef = useRef(
     !!storedLayout?.visible && Object.prototype.hasOwnProperty.call(storedLayout.visible, 'claude')
   );
   const suppressPersistRef = useRef(true); // skip persisting until the user changes something
@@ -66,13 +71,13 @@ function WorkspaceTable({
   const [menuDragVisual, setMenuDragVisual] = useState(null); // { key, dy } while dragging a menu item
   const menuRef = useRef(null);
 
-  // Auto-show the Claude column when hooks become configured — but only while
-  // the user has never explicitly toggled it; a persisted choice wins (design D7)
+  // Auto-show the Agents column when session data becomes available, unless the
+  // user has explicitly toggled the existing `claude` layout setting.
   useEffect(() => {
-    if (hookConfigured && !claudeTouchedRef.current) {
+    if (agentsVisible && !agentsTouchedRef.current) {
       setVisibleColumns(prev => (prev.claude ? prev : { ...prev, claude: true }));
     }
-  }, [hookConfigured]);
+  }, [agentsVisible]);
 
   // Header gesture arbiter (design D3): one state machine resolves
   // sort (click), resize (handle drag), and reorder (header drag).
@@ -93,7 +98,7 @@ function WorkspaceTable({
       return;
     }
     const visibleToStore = { ...visibleColumns };
-    if (!claudeTouchedRef.current) {
+    if (!agentsTouchedRef.current) {
       delete visibleToStore.claude; // keep auto-show eligible across sessions
     }
     saveTableLayout({ order: columnOrder, visible: visibleToStore, widths: columnWidths });
@@ -273,7 +278,7 @@ function WorkspaceTable({
     const column = COLUMNS.find(c => c.key === columnKey);
     if (!column || column.required || column.structural) return;
     if (columnKey === 'claude') {
-      claudeTouchedRef.current = true; // explicit choice beats auto-show from now on
+      agentsTouchedRef.current = true; // explicit choice beats auto-show from now on
     }
     setVisibleColumns(prev => ({ ...prev, [columnKey]: !prev[columnKey] }));
   };
@@ -296,10 +301,10 @@ function WorkspaceTable({
   // Restore default order, visibility, and widths and clear persisted state
   const handleResetLayout = () => {
     suppressPersistRef.current = true; // don't immediately re-persist the defaults
-    claudeTouchedRef.current = false; // Claude auto-show is back in effect
+    agentsTouchedRef.current = false; // automatic Agents-column visibility is back in effect
     clearTableLayout();
     setColumnOrder(DEFAULT_ORDER);
-    setVisibleColumns(defaultVisibleColumns(hookConfigured));
+    setVisibleColumns(defaultVisibleColumns(agentsVisible));
     setColumnWidths({});
     setContextMenu(null);
   };
@@ -520,33 +525,44 @@ function WorkspaceTable({
           </td>
         );
       case 'claude': {
-        const wsPath = extractWorkspacePath(workspace) || workspace.path;
-        const sessions = sessionMap.get(wsPath) || [];
+        const key = getWorkspaceSessionKey(workspace, sources);
+        const sessions = sessionMap.get(key) || [];
         if (sessions.length === 0) return <td key="claude" className="workspace-claude" />;
-        const workingCount = sessions.filter(s => s.state === 'working').length;
-        const waitingCount = sessions.filter(s => s.state === 'waiting').length;
-        const idleCount = sessions.filter(s => s.state === 'idle').length;
+        // A row's sessions all run on the row's host; two providers that see that host
+        // under different IDs still form one chip.
+        const groups = new Map();
+        for (const session of sessions) {
+          const agent = session.agent || 'claude';
+          const key = JSON.stringify([agent, session.state]);
+          let group = groups.get(key);
+          if (!group) {
+            group = { key, agent, state: session.state, hostLabels: new Set(), count: 0 };
+            groups.set(key, group);
+          }
+          group.hostLabels.add(session.sourceHostLabel || 'Local');
+          group.count += 1;
+        }
         return (
-          <td key="claude" className="workspace-claude">
-            <span className="claude-indicator-group">
-              {workingCount > 0 && (
-                <span className="claude-indicator claude-indicator-working" title={`${workingCount} working`}>
-                  <span className="claude-dot claude-dot-working" />
-                  <span className="claude-count">{workingCount}</span>
-                </span>
-              )}
-              {waitingCount > 0 && (
-                <span className="claude-indicator claude-indicator-waiting" title={`${waitingCount} waiting for approval`}>
-                  <span className="claude-dot claude-dot-waiting" />
-                  <span className="claude-count">{waitingCount}</span>
-                </span>
-              )}
-              {idleCount > 0 && (
-                <span className="claude-indicator claude-indicator-idle" title={`${idleCount} idle`}>
-                  <span className="claude-dot claude-dot-idle" />
-                  <span className="claude-count">{idleCount}</span>
-                </span>
-              )}
+          <td key="claude" className="workspace-claude workspace-agents">
+            <span className="agent-indicator-group">
+              {[...groups.values()].map(group => {
+                const agentLabel = group.agent === 'opencode' ? 'OpenCode' : 'Claude';
+                const state = group.state || 'unknown';
+                const hostLabel = [...group.hostLabels].join(' / ');
+                const title = `${agentLabel} · ${state} · ${hostLabel}${group.count > 1 ? ` · ${group.count} sessions` : ''}`;
+                return (
+                  <span
+                    key={group.key}
+                    className={`agent-session-indicator agent-session-state-${state}`}
+                    title={title}
+                  >
+                    <span className={`claude-dot claude-dot-${state}`} aria-hidden="true" />
+                    <span className="agent-session-agent">{agentLabel}</span>
+                    {group.count > 1 && <span className="agent-session-count">×{group.count}</span>}
+                    <small className="agent-session-host">{hostLabel}</small>
+                  </span>
+                );
+              })}
             </span>
           </td>
         );

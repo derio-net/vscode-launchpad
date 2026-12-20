@@ -417,39 +417,60 @@
 
 /* ── Claude session indicator ── */
 .workspace-claude {
-  text-align: center;
-  width: 70px;
+  width: auto;
+  min-width: 180px;
 }
 
-.claude-indicator-group {
-  display: inline-flex;
+.agent-indicator-group {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
-.claude-indicator {
-  display: inline-flex;
+.agent-session-indicator {
+  display: inline-grid;
+  grid-template-columns: auto auto auto;
   align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 10px;
-  font-size: 0.8rem;
+  column-gap: 4px;
+  row-gap: 1px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 0.72rem;
   font-weight: 600;
 }
 
-.claude-indicator-working {
+.agent-session-state-working {
   background: rgba(76, 175, 80, 0.12);
   color: #4caf50;
 }
 
-.claude-indicator-waiting {
+.agent-session-state-waiting {
   background: rgba(255, 191, 0, 0.12);
   color: #ffbf00;
 }
 
-.claude-indicator-idle {
+.agent-session-state-error {
+  background: var(--danger-muted);
+  color: var(--danger);
+}
+
+.claude-dot-error {
+  background-color: var(--danger);
+}
+
+.agent-session-state-idle,
+.agent-session-state-done,
+.agent-session-state-unknown {
   background: rgba(150, 150, 150, 0.1);
   color: #888;
+}
+
+.agent-session-host {
+  grid-column: 2 / -1;
+  color: var(--text-muted, #888);
+  font-size: 0.62rem;
+  font-weight: 400;
 }
 
 .claude-dot {
@@ -474,6 +495,11 @@
 
 .claude-dot-idle {
   background-color: #666;
+}
+
+.claude-dot-done,
+.claude-dot-unknown {
+  background-color: #888;
 }
 
 @keyframes claude-pulse {

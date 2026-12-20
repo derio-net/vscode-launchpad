@@ -30,6 +30,27 @@
   color: var(--text-primary, #e0e0e0);
 }
 
+.agent-summary-count {
+  white-space: nowrap;
+}
+
+.agent-summary-neutral {
+  color: var(--text-muted, #888);
+  white-space: nowrap;
+}
+
+.agent-summary-error {
+  color: var(--danger);
+}
+
+.herdr-source-warning {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border-color, #333);
+  color: #ffbf00;
+  background: rgba(255, 191, 0, 0.06);
+  font-size: 12px;
+}
+
 .claude-summary-btn {
   display: inline-flex;
   align-items: center;
@@ -193,6 +214,11 @@
   background-color: #666;
 }
 
+.claude-dot-done,
+.claude-dot-unknown {
+  background-color: #888;
+}
+
 /* ─── Other sessions: live sessions in folders with no workspace row ─── */
 
 .claude-summary-other {
@@ -243,6 +269,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.claude-other-host {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .claude-other-counts {

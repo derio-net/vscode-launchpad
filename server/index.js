@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const workspaceScanner = require('./workspaceScanner');
 const claudeSessionScanner = require('./claudeSessionScanner');
+const agentSessionService = require('./agentSessionService');
 const claudeHookInstaller = require('./claudeHookInstaller');
 const { createClaudeHookRouter } = require('./claudeHookRoutes');
 
@@ -118,11 +119,20 @@ app.post('/api/validate-paths', async (req, res) => {
   }
 });
 
-// Claude Code sessions
+// Agent sessions (Claude Code and OpenCode)
+app.get('/api/agent-sessions', (req, res) => {
+  try {
+    res.json(agentSessionService.getAgentSessions());
+  } catch (error) {
+    log.error('Error fetching agent sessions:', error);
+    res.status(500).json({ error: 'Failed to fetch agent sessions' });
+  }
+});
+
+// Claude Code sessions (legacy response shape retained for existing clients)
 app.get('/api/claude-sessions', (req, res) => {
   try {
-    const data = claudeSessionScanner.getSessions();
-    res.json(data);
+    res.json(agentSessionService.getClaudeSessions());
   } catch (error) {
     log.error('Error fetching Claude sessions:', error);
     res.status(500).json({ error: 'Failed to fetch Claude sessions' });
@@ -206,6 +216,7 @@ Promise.all([
   workspaceScanner.initialize(),
   refreshClaudeHookScript(),
   claudeSessionScanner.initialize(),
+  agentSessionService.initialize(),
 ]).then(() => {
   app.listen(PORT, HOST, () => {
     // Always log startup info regardless of LOG_LEVEL
@@ -217,6 +228,7 @@ Promise.all([
     console.log(`   - GET  /api/workspaces`);
     console.log(`   - POST /api/validate-path`);
     console.log(`   - POST /api/validate-paths`);
+    console.log(`   - GET  /api/agent-sessions`);
     console.log(`   - GET  /api/claude-sessions`);
     console.log(`   - POST /api/claude-sessions/kill`);
     console.log(`   - GET  /api/claude-hooks`);

@@ -2,23 +2,30 @@
 
 ## Purpose
 Define how Claude Code session status is presented in the dashboard: gating on hook configuration, workspace-row indicators, the summary panel, zombie management, live updates, notifications, and the Claude column.
+
 ## Requirements
+
 ### Requirement: Claude integration gated on hook configuration
-The system SHALL hide all Claude session UI elements (column, summary panel, indicators) when hooks are not configured, and SHALL show them when hook configuration is detected asynchronously. The hook management control and repair banner (see below) are not gated.
+The system SHALL show Claude session UI when local hook-based detection is configured or when Herdr-reported Claude sessions are available. The hook management control and repair banner SHALL continue to reflect local hook installation status.
 
 #### Scenario: Hooks not configured
-- **WHEN** the API returns `hookConfigured: false`
-- **THEN** the Claude column, summary panel, and all Claude indicators SHALL be hidden
+- **WHEN** the API reports `hookConfigured: false` and no Herdr-reported Claude sessions
+- **THEN** the Claude column, summary panel, and Claude indicators SHALL be hidden
 
 #### Scenario: Hooks are configured
-- **WHEN** the API returns `hookConfigured: true`
+- **WHEN** the API reports `hookConfigured: true`
 - **THEN** the Claude column and summary panel SHALL be visible
 
 #### Scenario: Hook configuration detected after initial render
 - **WHEN** the component mounts before the API has responded
-- **AND** the API subsequently returns `hookConfigured: true`
+- **AND** the API subsequently reports `hookConfigured: true`
 - **THEN** the Claude column SHALL become visible without requiring a page reload
 - **AND** this SHALL NOT override a user's manual column visibility toggle
+
+#### Scenario: Herdr reports Claude sessions while local hooks are not configured
+- **WHEN** the API reports `hookConfigured: false` and includes Herdr-reported Claude sessions
+- **THEN** the Claude session UI SHALL be visible
+- **AND** the hook management control SHALL continue to indicate that local hooks are not configured
 
 ### Requirement: Claude session indicators in workspace table
 The system SHALL display Claude Code session status for each workspace row in the dashboard table with 4 distinct states.
@@ -230,3 +237,38 @@ When a Claude state filter (working or waiting) matches no workspace rows, the t
 - **WHEN** the table is empty and no Claude filter is active, or the filtered state has no unmatched sessions either
 - **THEN** the table SHALL show the existing "No workspaces found" message
 
+### Requirement: Display detected agent sessions with host context
+The dashboard SHALL display every live, non-zombie Claude Code or OpenCode session either on its matching workspace row or in the "Other sessions" section, identifying its agent, status, and source host.
+
+#### Scenario: Remote session matches a workspace
+- **WHEN** Herdr reports a live Claude Code or OpenCode session whose host and working folder match a workspace
+- **THEN** the matching workspace row SHALL show the session's agent, status, and source host
+
+#### Scenario: Remote session has no matching workspace
+- **WHEN** Herdr reports a live Claude Code or OpenCode session whose host and working folder match no workspace
+- **THEN** the session SHALL appear in "Other sessions" with its working folder and source host
+
+#### Scenario: OpenCode sessions are available while Claude hooks are disabled
+- **WHEN** OpenCode sessions are available and local Claude hooks are not configured
+- **THEN** the dashboard SHALL display the OpenCode sessions independently of the Claude hook status
+
+### Requirement: Match sessions to workspaces by host and working folder
+The dashboard SHALL associate a session with a workspace only when the session's source host matches the workspace host and their paths match according to the existing workspace path-matching behavior.
+
+#### Scenario: One SSH target is shared by both providers
+- **WHEN** exactly one Herdr profile and one Core machine have the same SSH target and both report sessions matching that workspace
+- **THEN** the row SHALL show sessions from both providers
+- **AND** ambiguous host matches SHALL remain in Other sessions
+
+#### Scenario: Core reports an error
+- **WHEN** a live Core agent reports `error`
+- **THEN** its status SHALL be visible as an error without offering a process control
+
+#### Scenario: Same folder path exists on different hosts
+- **WHEN** a session's working folder matches a workspace path but the session and workspace belong to different hosts
+- **THEN** the session SHALL NOT be associated with that workspace
+- **AND** it SHALL be shown in "Other sessions" with its source host
+
+#### Scenario: Unmatched sessions from different hosts share a folder path
+- **WHEN** live sessions from two hosts have the same working-folder path and match no workspace
+- **THEN** the dashboard SHALL keep them distinguishable by source host

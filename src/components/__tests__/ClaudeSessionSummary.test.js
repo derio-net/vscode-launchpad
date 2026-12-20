@@ -14,7 +14,16 @@ const group = (name, state, counts = {}) => ({
   counts: { working: 0, waiting: 0, idle: 0, ...counts },
   sessions: [],
 });
-const summary = { total: 3, working: 1, waiting: 0, idle: 2, zombies: 0 };
+const summary = {
+  total: 3,
+  working: 1,
+  waiting: 0,
+  idle: 2,
+  done: 0,
+  unknown: 0,
+  zombies: 0,
+  byAgent: { claude: { total: 3 } },
+};
 
 const renderSummary = (props = {}) => render(
   <ClaudeSessionSummary summary={summary} zombies={[]} claudeFilter={null} onFilterChange={jest.fn()} {...props} />,
@@ -62,5 +71,54 @@ describe('ClaudeSessionSummary: Other sessions', () => {
     });
     expect(screen.getByText('1 zombie')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: /other sessions/i })).queryByText('old')).toBeNull();
+  });
+
+  it('distinguishes Core failures from an absent optional Herdr binary', () => {
+    renderSummary({
+      summary: { ...summary, error: 1, idle: 1 },
+      sources: [
+        { label: 'Local', kind: 'local', available: false, errorCode: 'ENOENT' },
+        { label: 'Local', kind: 'local', provider: 'herdr-core', available: false, errorCode: 'SERVER_STOPPED' },
+        { label: 'Lab', kind: 'remote', provider: 'herdr-core', available: false, errorCode: 'UNREACHABLE' },
+        { label: 'Build', kind: 'remote', available: false, errorCode: 'SERVER_STOPPED' },
+      ],
+    });
+    expect(screen.getByText('1 error')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Herdr Core: Lab, Herdr: Build.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Local');
+    expect(screen.queryByRole('button', { name: /kill/i })).toBeNull();
+  });
+
+  it('shows OpenCode totals and a source warning while keeping remote folders read-only', () => {
+    renderSummary({
+      summary: {
+        total: 1,
+        working: 0,
+        waiting: 0,
+        idle: 0,
+        done: 1,
+        unknown: 0,
+        zombies: 0,
+        byAgent: { opencode: { total: 1 } },
+      },
+      sources: [{ id: 'machine-2', label: 'Remote lab', kind: 'remote', available: false }],
+      unmatched: [{
+        key: '["machine-1","/srv/project"]',
+        hostId: 'machine-1',
+        hostLabel: 'Build host',
+        cwd: '/srv/project',
+        name: 'project',
+        state: 'done',
+        counts: { working: 0, waiting: 0, idle: 0, done: 1, unknown: 0 },
+        sessions: [],
+      }],
+    });
+
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    expect(screen.getAllByText('1 done')).toHaveLength(2);
+    expect(screen.getByRole('status')).toHaveTextContent('Remote lab');
+    const section = screen.getByRole('region', { name: /other sessions/i });
+    expect(within(section).getByText('Build host')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: /open project in vs code/i })).toBeNull();
   });
 });
