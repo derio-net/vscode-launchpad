@@ -102,22 +102,22 @@ This project uses the **OpenSpec** plugin for structured, spec-driven developmen
 
 ### OpenSpec, not super-fr, for specs and plans
 
-**Use OpenSpec (`/opsx:*`) for all specs, designs, and task plans in this repo.** Do not write new super-fr specs or plans (`fr-plan`, `fr-goal`, or the brainstorming → spec → plan flow under `docs/fr/`); the few already there are historical.
+**Use OpenSpec (the `openspec-*` skills) for all specs, designs, and task plans in this repo.** Do not write new super-fr specs or plans (`fr-plan`, `fr-goal`, or the brainstorming → spec → plan flow under `docs/fr/`); the few already there are historical.
 
 super-fr is still used for **where** work happens, not **what** gets specified: `fr isolation up --branch <b>` gives each change its own worktree (the repo is fr-enabled, so edits to the base clone are blocked), and `/fr-debugging` journals bug fixes under `docs/fr/journals/debug/`. A bug fix that changes specified behaviour still updates the relevant `openspec/specs/` capability.
 
 ### Workflow
 
-Use the `/opsx:*` slash commands (or equivalent `openspec-*` skills) to drive development:
+Use the `openspec-*` skills to drive development. They are installed per user by the OpenSpec CLI (`~/.agents/skills/`, linked into `~/.claude/skills/`), not committed to this repo; `openspec/config.yaml` holds the project's OpenSpec settings.
 
-1. **`/opsx:new`** — Start a new change (creates a change directory under `openspec/changes/`)
-2. **`/opsx:continue`** — Create the next artifact in sequence: proposal → design → delta specs → tasks
-3. **`/opsx:ff`** — Fast-forward: generate all artifacts through tasks in one pass
-4. **`/opsx:apply`** — Implement tasks from the change's `tasks.md`
-5. **`/opsx:verify`** — Verify implementation matches the change artifacts
-6. **`/opsx:archive`** — Archive a completed change (moves to `openspec/changes/archive/`)
-7. **`/opsx:explore`** — Thinking/exploration mode — no implementation, just investigation
-8. **`/opsx:sync`** — Sync delta specs from a change into `openspec/specs/`
+1. **`openspec-new-change`** — Start a new change (creates a change directory under `openspec/changes/`)
+2. **`openspec-continue-change`** — Create the next artifact in sequence: proposal → design → delta specs → tasks
+3. **`openspec-ff-change`** — Fast-forward: generate all artifacts through tasks in one pass
+4. **`openspec-apply-change`** — Implement tasks from the change's `tasks.md`
+5. **`openspec-verify-change`** — Verify implementation matches the change artifacts
+6. **`openspec-archive-change`** — Archive a completed change (moves to `openspec/changes/archive/`)
+7. **`openspec-explore`** — Thinking/exploration mode — no implementation, just investigation
+8. **`openspec-sync-specs`** — Sync delta specs from a change into `openspec/specs/`
 
 ### Directory Structure
 
@@ -140,5 +140,5 @@ openspec/
 
 - **Specs** (`openspec/specs/`) are the source of truth for what the system does. Each capability has a `spec.md` using scenario-based WHEN/THEN format.
 - **Changes** are the unit of work. Each change produces artifacts (proposal, design, delta specs, tasks) before implementation begins.
-- **Delta specs** capture how a change modifies existing capabilities. They get synced to main specs via `/opsx:sync`.
-- **Artifact sequence is strict**: proposal → design → specs → tasks → apply → verify → archive. Use `/opsx:continue` to advance one step at a time.
+- **Delta specs** capture how a change modifies existing capabilities. They get synced to main specs via `openspec-sync-specs` (or `openspec archive`).
+- **Artifact sequence is strict**: proposal → design → specs → tasks → apply → verify → archive. Use `openspec-continue-change` to advance one step at a time.
