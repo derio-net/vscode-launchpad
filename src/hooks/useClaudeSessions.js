@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { getClaudeSessions } from '../api/client';
-import { extractWorkspacePath } from '../utils/workspaceUtils';
+import { getAgentSessions } from '../api/client';
+import { extractConnectionInfo, extractWorkspacePath } from '../utils/workspaceUtils';
 
 const POLL_INTERVAL = 5000;
 
@@ -10,6 +10,58 @@ const normalizePath = (p) => {
   if (/^[A-Z]:\\/.test(normalized)) normalized = normalized.toLowerCase();
   return normalized;
 };
+
+const hostTokens = (value) => {
+  if (!value || typeof value !== 'string') return new Set();
+  let raw = value.trim();
+  try { raw = decodeURIComponent(raw); } catch { /* use the original authority */ }
+  raw = raw.replace(/^ssh:\/\//i, '').replace(/^ssh-remote\+/i, '').replace(/\/$/, '');
+
+  const tokens = new Set([raw.toLowerCase()]);
+  const at = raw.lastIndexOf('@');
+  const authority = at >= 0 ? raw.slice(at + 1) : raw;
+  if (at >= 0) tokens.add(raw.slice(0, at).toLowerCase() + '@' + authority.toLowerCase());
+
+  let host = authority;
+  if (host.startsWith('[')) {
+    const close = host.indexOf(']');
+    if (close >= 0) host = host.slice(0, close + 1);
+  } else {
+    const portAt = host.lastIndexOf(':');
+    if (portAt > 0 && /^\d+$/.test(host.slice(portAt + 1))) host = host.slice(0, portAt);
+  }
+  if (host) tokens.add(host.toLowerCase());
+  return tokens;
+};
+
+const tokensOverlap = (left, right) => [...left].some(token => right.has(token));
+
+// Both CLIs can observe the same SSH target. Never collapse profiles within
+// one provider or join different user/port targets by hostname alone.
+const workspaceHostIds = (workspace, sources) => {
+  if (!workspace) return [];
+  if (workspace.type === 'local') return ['local'];
+
+  const authority = extractConnectionInfo(workspace).display;
+  if (!authority) return [];
+  const workspaceTokens = hostTokens(authority);
+  const matches = sources.filter(source => source?.kind === 'remote'
+    && tokensOverlap(hostTokens(source.target), workspaceTokens));
+  if (matches.length === 1) return [matches[0].id];
+  if (matches.length === 2 && matches[0].target === matches[1].target
+    && (matches[0].provider || 'herdr') !== (matches[1].provider || 'herdr')) {
+    return matches.map(source => source.id);
+  }
+  return [];
+};
+
+export const resolveWorkspaceHostId = (workspace, sources = []) =>
+  workspaceHostIds(workspace, sources)[0] || null;
+
+const workspaceKey = (hostId, path) => hostId && path ? JSON.stringify([hostId, normalizePath(path)]) : null;
+
+export const getWorkspaceSessionKey = (workspace, sources = []) =>
+  workspaceKey(resolveWorkspaceHostId(workspace, sources), extractWorkspacePath(workspace));
 
 /**
  * Match a session CWD to a workspace path.
@@ -27,18 +79,21 @@ export const matchSessionToWorkspace = (sessionCwd, workspacePath) => {
 /**
  * Build a map of workspace path -> sessions[] (excludes zombies)
  */
-export const buildSessionWorkspaceMap = (sessions, workspaces) => {
+export const buildSessionWorkspaceMap = (sessions, workspaces, sources = []) => {
   const map = new Map();
-  // Only map non-zombie sessions to workspaces
-  const liveSessions = sessions.filter(s => s.state !== 'zombie');
-
-  for (const session of liveSessions) {
-    for (const workspace of workspaces) {
-      const wsPath = extractWorkspacePath(workspace);
-      if (matchSessionToWorkspace(session.cwd, wsPath)) {
-        const existing = map.get(wsPath) || [];
+  if (!sessions.length) return map;
+  const rows = workspaces.map(workspace => ({
+    hosts: workspaceHostIds(workspace, sources), path: extractWorkspacePath(workspace),
+  }));
+  for (const session of sessions) {
+    if (session.state === 'zombie') continue;
+    for (const { hosts, path } of rows) {
+      if (!hosts.includes(session.sourceHostId || 'local')) continue;
+      if (matchSessionToWorkspace(session.cwd, path)) {
+        const key = workspaceKey(hosts[0], path);
+        const existing = map.get(key) || [];
         existing.push(session);
-        map.set(wsPath, existing);
+        map.set(key, existing);
         break;
       }
     }
@@ -46,17 +101,25 @@ export const buildSessionWorkspaceMap = (sessions, workspaces) => {
   return map;
 };
 
-/**
- * Get aggregate state for a set of sessions (urgency order: waiting > working > idle)
- */
+const STATE_RANK = { waiting: 0, error: 1, working: 2, idle: 3, done: 4, unknown: 5 };
+
 export const getAggregateState = (sessions) => {
-  if (!sessions || sessions.length === 0) return null;
-  if (sessions.some(s => s.state === 'waiting')) return 'waiting';
-  if (sessions.some(s => s.state === 'working')) return 'working';
-  return 'idle';
+  if (!sessions?.length) return null;
+  let state = 'unknown';
+  for (const session of sessions) {
+    if (STATE_RANK[session.state] < STATE_RANK[state]) state = session.state;
+  }
+  return state;
 };
 
-const STATE_RANK = { waiting: 0, working: 1, idle: 2 };
+const countStates = (sessions) => {
+  const counts = { working: 0, waiting: 0, error: 0, idle: 0, done: 0, unknown: 0 };
+  for (const { state } of sessions) {
+    if (Object.hasOwn(counts, state)) counts[state]++;
+    else counts.unknown++;
+  }
+  return counts;
+};
 
 /**
  * Shortest path suffix that tells each folder apart: the folder name, plus only
@@ -83,44 +146,45 @@ const uniqueFolderLabels = (cwds) => {
 };
 
 /**
- * Live sessions that landed on no workspace row (their folder isn't in VS Code's
- * workspace list), grouped by folder:
- *   [{ cwd, name, state, counts: { working, waiting, idle }, sessions }]
+ * Live sessions that landed on no workspace row, grouped by source host and folder:
+ *   [{ hostId, hostLabel, cwd, name, state, counts, sessions }]
  * `name` is the folder name, with parents added only when two folders share it.
- * Ordered most urgent first (waiting > working > idle), then by folder name.
+ * Ordered most urgent first, then by host and folder name.
  * Zombies are excluded; they have their own section.
  */
 export const groupUnmatchedSessions = (sessions, sessionMap) => {
   const matched = new Set();
   for (const list of sessionMap.values()) {
-    for (const s of list) matched.add(s);
+    for (const session of list) matched.add(session.id || session.sessionId);
   }
 
   const groups = new Map();
   for (const session of sessions) {
-    if (session.state === 'zombie' || matched.has(session)) continue;
+    if (session.state === 'zombie' || matched.has(session.id || session.sessionId)) continue;
     const cwd = normalizePath(session.cwd);
     if (!cwd) continue;
-    if (!groups.has(cwd)) {
-      groups.set(cwd, { cwd, sessions: [] });
+    const hostId = session.sourceHostId || 'local';
+    const hostLabel = session.sourceHostLabel || 'Local';
+    // Providers name one SSH target with different host IDs; the target identifies the host.
+    const key = JSON.stringify([session.sourceHostTarget ? `ssh:${session.sourceHostTarget}` : hostId, cwd]);
+    if (!groups.has(key)) {
+      groups.set(key, { key, cwd, hostId, hostLabel, sessions: [] });
     }
-    groups.get(cwd).sessions.push(session);
+    groups.get(key).sessions.push(session);
   }
 
-  const labels = uniqueFolderLabels([...groups.keys()]);
+  const labels = uniqueFolderLabels([...new Set([...groups.values()].map(group => group.cwd))]);
 
   return [...groups.values()]
     .map(g => ({
       ...g,
       name: labels.get(g.cwd),
       state: getAggregateState(g.sessions),
-      counts: {
-        working: g.sessions.filter(s => s.state === 'working').length,
-        waiting: g.sessions.filter(s => s.state === 'waiting').length,
-        idle: g.sessions.filter(s => s.state === 'idle').length,
-      },
+      counts: countStates(g.sessions),
     }))
-    .sort((a, b) => (STATE_RANK[a.state] - STATE_RANK[b.state]) || a.name.localeCompare(b.name));
+    .sort((a, b) => (STATE_RANK[a.state] - STATE_RANK[b.state])
+      || a.hostLabel.localeCompare(b.hostLabel)
+      || a.name.localeCompare(b.name));
 };
 
 /**
@@ -136,21 +200,24 @@ export const claudeFilterEmptyMessage = (claudeFilter, unmatched) => {
 };
 
 /**
- * Hook that polls for Claude Code sessions and maps them to workspaces.
+ * Hook that polls the unified agent-session API and maps sessions to workspaces.
  */
 export function useClaudeSessions(workspaces) {
   const [sessions, setSessions] = useState([]);
   const [hookConfigured, setHookConfigured] = useState(false);
+  const [sources, setSources] = useState([]);
   const previousStatesRef = useRef(new Map());
 
   const fetchSessions = useCallback(async () => {
     try {
-      const data = await getClaudeSessions();
+      const data = await getAgentSessions();
       setHookConfigured(data.hookConfigured || false);
       setSessions(data.sessions || []);
+      setSources(data.sources || []);
     } catch {
       setSessions([]);
       setHookConfigured(false);
+      setSources([]);
     }
   }, []);
 
@@ -161,8 +228,8 @@ export function useClaudeSessions(workspaces) {
   }, [fetchSessions]);
 
   const sessionMap = useMemo(
-    () => buildSessionWorkspaceMap(sessions, workspaces || []),
-    [sessions, workspaces]
+    () => buildSessionWorkspaceMap(sessions, workspaces || [], sources),
+    [sessions, workspaces, sources]
   );
 
   const zombies = useMemo(
@@ -177,9 +244,11 @@ export function useClaudeSessions(workspaces) {
     const currentStates = new Map();
 
     for (const session of sessions) {
-      currentStates.set(session.sessionId, session.state);
-      const prev = prevStates.get(session.sessionId);
-      if (prev === 'working' && session.state === 'waiting') {
+      const sessionKey = session.id || `${session.sourceHostId || 'local'}:${session.sessionId}`;
+      currentStates.set(sessionKey, session.state);
+      const prev = prevStates.get(sessionKey);
+      const localClaudeSource = session.source === 'claude-hooks' || session.source?.startsWith('local+');
+      if (session.agent === 'claude' && localClaudeSource && prev === 'working' && session.state === 'waiting') {
         newTransitions.push(session);
       }
     }
@@ -189,12 +258,24 @@ export function useClaudeSessions(workspaces) {
 
   const summary = useMemo(() => {
     const live = sessions.filter(s => s.state !== 'zombie');
+    const byAgent = {};
+    for (const session of live) {
+      const agent = session.agent || 'claude';
+      if (!byAgent[agent]) {
+        byAgent[agent] = { total: 0, working: 0, waiting: 0, error: 0, idle: 0, done: 0, unknown: 0 };
+      }
+      byAgent[agent].total += 1;
+      if (Object.prototype.hasOwnProperty.call(byAgent[agent], session.state)) {
+        byAgent[agent][session.state] += 1;
+      } else {
+        byAgent[agent].unknown += 1;
+      }
+    }
     return {
       total: live.length,
-      working: live.filter(s => s.state === 'working').length,
-      waiting: live.filter(s => s.state === 'waiting').length,
-      idle: live.filter(s => s.state === 'idle').length,
+      ...countStates(live),
       zombies: zombies.length,
+      byAgent,
     };
   }, [sessions, zombies]);
 
@@ -203,7 +284,7 @@ export function useClaudeSessions(workspaces) {
     [sessions, sessionMap]
   );
 
-  return { sessions, sessionMap, summary, transitions, zombies, unmatched, hookConfigured, refresh: fetchSessions };
+  return { sessions, sessionMap, summary, transitions, zombies, unmatched, hookConfigured, sources, refresh: fetchSessions };
 }
 
 export default useClaudeSessions;

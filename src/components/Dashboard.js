@@ -5,7 +5,7 @@ import ClaudeSessionSummary from './ClaudeSessionSummary';
 import ClaudeHookControl from './ClaudeHookControl';
 import ClaudeHookRepairBanner from './ClaudeHookRepairBanner';
 import { validatePaths, deleteWorkspaces } from '../api/client';
-import { useClaudeSessions, getAggregateState, claudeFilterEmptyMessage } from '../hooks/useClaudeSessions';
+import { useClaudeSessions, getAggregateState, getWorkspaceSessionKey, claudeFilterEmptyMessage } from '../hooks/useClaudeSessions';
 import { useClaudeHookStatus } from '../hooks/useClaudeHookStatus';
 import { useClaudeNotifications } from '../hooks/useClaudeNotifications';
 import { ask } from '@tauri-apps/plugin-dialog';
@@ -27,16 +27,16 @@ const emitWorkspacesChanged = async () => {
 function Dashboard({ workspaces, onRefresh }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
-  const [claudeFilter, setClaudeFilter] = useState(null); // null = no filter, 'waiting' = only waiting sessions
+  const [claudeFilter, setClaudeFilter] = useState(null); // null = no filter, or a status such as 'waiting'
   const [sortConfig, setSortConfig] = useState({ key: 'lastAccessed', direction: 'desc' });
   const [validationStatus, setValidationStatus] = useState({}); // Map of workspace id to isValid
   const [selectedWorkspaces, setSelectedWorkspaces] = useState(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [notification, setNotification] = useState(null);
 
-  // Claude session monitoring (gated on hook configuration)
+  // Agent session monitoring (local Claude hooks and optional Herdr sources)
   const {
-    sessionMap, summary: claudeSummary, transitions, zombies, unmatched, hookConfigured, refresh: refreshClaudeSessions,
+    sessions, sessionMap, summary: claudeSummary, transitions, zombies, unmatched, hookConfigured, sources, refresh: refreshClaudeSessions,
   } = useClaudeSessions(workspaces);
   useClaudeNotifications(transitions, sessionMap, workspaces);
 
@@ -73,8 +73,7 @@ function Dashboard({ workspaces, onRefresh }) {
     // Apply Claude session filter (working or waiting)
     if (claudeFilter && (claudeFilter === 'working' || claudeFilter === 'waiting')) {
       filtered = filtered.filter(ws => {
-        const wsPath = extractWorkspacePath(ws) || ws.path;
-        const sessions = sessionMap.get(wsPath);
+        const sessions = sessionMap.get(getWorkspaceSessionKey(ws, sources));
         return sessions && sessions.some(s => s.state === claudeFilter);
       });
     }
@@ -92,14 +91,11 @@ function Dashboard({ workspaces, onRefresh }) {
         bValue = extractWorkspacePath(b);
       } else if (sortConfig.key === 'claude') {
         // Sort by session count, with idle-state workspaces first
-        const aPath = extractWorkspacePath(a) || a.path;
-        const bPath = extractWorkspacePath(b) || b.path;
-        const aSessions = sessionMap.get(aPath) || [];
-        const bSessions = sessionMap.get(bPath) || [];
+        const aSessions = sessionMap.get(getWorkspaceSessionKey(a, sources)) || [];
+        const bSessions = sessionMap.get(getWorkspaceSessionKey(b, sources)) || [];
         const aState = getAggregateState(aSessions);
         const bState = getAggregateState(bSessions);
-        // idle (needs attention) > active > none
-        const stateRank = (s) => s === 'waiting' ? 3 : s === 'working' ? 2 : s === 'idle' ? 1 : 0;
+        const stateRank = (s) => s === 'waiting' ? 4 : s === 'error' ? 3 : s === 'working' ? 2 : s === 'idle' ? 1 : 0;
         const rankDiff = stateRank(bState) - stateRank(aState);
         if (rankDiff !== 0) return sortConfig.direction === 'asc' ? -rankDiff : rankDiff;
         aValue = aSessions.length;
@@ -129,7 +125,7 @@ function Dashboard({ workspaces, onRefresh }) {
     });
 
     return sorted;
-  }, [workspaces, searchTerm, typeFilter, claudeFilter, sortConfig, sessionMap]);
+  }, [workspaces, searchTerm, typeFilter, claudeFilter, sortConfig, sessionMap, sources]);
 
   const handleSort = (key) => {
     setSortConfig(prevConfig => ({
@@ -337,16 +333,15 @@ function Dashboard({ workspaces, onRefresh }) {
         </div>
       )}
 
-      {hookConfigured && (
-        <ClaudeSessionSummary
-          summary={claudeSummary}
-          zombies={zombies}
-          unmatched={unmatched}
-          claudeFilter={claudeFilter}
-          onFilterChange={setClaudeFilter}
-          onOpenFolder={handleOpenFolder}
-        />
-      )}
+      <ClaudeSessionSummary
+        summary={claudeSummary}
+        zombies={zombies}
+        unmatched={unmatched}
+        sources={sources}
+        claudeFilter={claudeFilter}
+        onFilterChange={setClaudeFilter}
+        onOpenFolder={handleOpenFolder}
+      />
 
       <div className="dashboard-toolbar">
         <SearchFilter
@@ -377,7 +372,9 @@ function Dashboard({ workspaces, onRefresh }) {
         onSelectAll={handleSelectAll}
         sessionMap={sessionMap}
         hookConfigured={hookConfigured}
-        emptyMessage={hookConfigured ? claudeFilterEmptyMessage(claudeFilter, unmatched) : null}
+        agentSessionsAvailable={sessions.length > 0}
+        sources={sources}
+        emptyMessage={(hookConfigured || sessions.length > 0) ? claudeFilterEmptyMessage(claudeFilter, unmatched) : null}
       />
     </div>
   );
